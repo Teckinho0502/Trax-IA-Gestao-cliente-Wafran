@@ -2068,11 +2068,14 @@ function _movColunas(){
   if(_movAgrupado) return ["Placa","Filial","Frota","Produto","Lancamentos","Entradas (L)","Valor entradas (R$)","Saidas (L)","Valor saidas (R$)","Motoristas"];
   return ["Data","Filial","Placa","Frota","Produto","Tipo","Litros","Preco/L","Valor (R$)","NF","Motorista","Responsavel","KM","Operacao"];
 }
+/* números do export: arredonda para eliminar o resíduo do ponto flutuante (171,60000000000002) */
+function _expMoeda(n){ return (Math.round((Number(n||0)+Number.EPSILON)*100)/100).toFixed(2).replace(".",","); }
+function _expNum(n){ return String(Math.round(Number(n||0)*1000)/1000).replace(".",","); }
 function _movLinhaArr(r){
   if(_movAgrupado){
     return [r.placa, r.filial||"", r.tipoFrota||"", (r.produtos||[]).join(", "), r.lancamentos,
-            String(r.entrada||0).replace(".",","), String(r.valorEntrada||0).replace(".",","),
-            String(r.saida||0).replace(".",","), String(r.valorSaida||0).replace(".",","),
+            _expNum(r.entrada), _expMoeda(r.valorEntrada),
+            _expNum(r.saida), _expMoeda(r.valorSaida),
             (r.motoristas||[]).join(" / ")];
   }
   const d = r.data ? new Date(r.data) : null;
@@ -2080,8 +2083,8 @@ function _movLinhaArr(r){
   const ehEntrada = Number(r.entrada||0)>0;
   const litros = ehEntrada ? r.entrada : r.saida;
   return [dataFmt, r.filial||"", r.placa||"", r.tipoFrota||"", r.categoria||"", ehEntrada?"Entrada":"Saída",
-          String(litros||0).replace(".",","), r.preco>0?String(r.preco).replace(".",","):"",
-          r.preco>0?String(Number(litros||0)*Number(r.preco)).replace(".",","):"",
+          _expNum(litros), r.preco>0?_expNum(r.preco):"",
+          r.preco>0?_expMoeda(Number(litros||0)*Number(r.preco)):"",
           r.nf||"", r.motorista||"", r.responsavel||"", r.km||"", r.operacao||""];
 }
 function exportarCSV(){
