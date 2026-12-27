@@ -544,6 +544,7 @@ table.data tfoot td{background:var(--panel-2);font-weight:700;border-top:1px sol
       <span class="lbl">Descargas</span>
       <span class="nav-badge hidden" id="pendBadge">0</span>
     </button>
+    <button class="nav-item hidden" data-view="correcoes" id="navCorrecoes">Correções</button>
     <button class="nav-item hidden" data-view="sessoes" id="navSessoes">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/></svg>
       <span class="lbl">Acessos</span>
@@ -1001,6 +1002,23 @@ table.data tfoot td{background:var(--panel-2);font-weight:700;border-top:1px sol
     </section>
 
     <!-- ===== SESSÕES / ACESSOS (somente PROPRIETARIO) ===== -->
+    <!-- ===== CORREÇÕES (somente PROPRIETARIO) ===== -->
+    <section class="view" id="view-correcoes">
+      <div class="topbar"><div>
+        <div class="page-title">Correções</div>
+        <div class="page-sub">Altere lançamentos da DB App. Toda alteração fica registrada.</div>
+      </div></div>
+      <div class="card" style="margin-bottom:18px">
+        <div class="filtros-grid">
+          <div class="field"><label>Dia</label><input id="edDia" type="date"></div>
+          <div class="field"><label>Placa (opcional)</label><input id="edPlaca" type="text"></div>
+          <div class="field"><label>Senha de edição</label><input id="edSenha" type="password" autocomplete="off"></div>
+          <div class="field" style="align-self:end"><button class="btn-primary" onclick="edBuscar()" style="padding:11px 18px">Buscar</button></div>
+        </div>
+      </div>
+      <div class="table-wrap" id="edTabela"></div>
+    </section>
+
     <section class="view" id="view-sessoes">
       <div class="topbar">
         <div>
@@ -1193,6 +1211,7 @@ function enterApp(){
   $("#uName").textContent = STATE.user.nome || STATE.user.login;
   $("#uRole").textContent = (STATE.user.nivel||"—") + (STATE.user.unidade? " · "+STATE.user.unidade : "");
   $("#navSessoes").classList.toggle("hidden", !ehProprietario());
+  $("#navCorrecoes").classList.toggle("hidden", !ehProprietario());
   const _bcu = $("#btnConfPorUsuario"); if(_bcu) _bcu.classList.toggle("hidden", !ehProprietario());
   iniciarHeartbeat();
   iniciarVigiaPendencias();
@@ -3342,6 +3361,55 @@ document.addEventListener("click",(e)=>{
 /* =================================================================
    BOOT
    ================================================================= */
+/* =================================================================
+   CORREÇÕES — usa um Apps Script separado (Edicao.gs)
+   ================================================================= */
+const EDICAO_URL = "https://script.google.com/macros/s/AKfycbw7p2nR3i0-a5jvzaaqJPZMsXdg_i9LybMDnCMMMgOhGh6a0wDnqew8TwYcsWZySa3U/exec"; // Web App do projeto "Edicao DB App Wafran"
+const ED_CAMPOS = [["carimbo","Data/hora"],["controle","Nº controle"],["motorista","Motorista"],["placa","Placa"],["km","KM"],
+  ["af_ini","AF inicial"],["af_fim","AF final"],["entrada","Entrada (L)"],["saida","Saída (L)"],["preco","Preço"],
+  ["responsavel","Responsável"],["selecao","Seleção"],["operacao","Operação"]];
+let _edLinhas = [];
+
+async function edPost(params){
+  if(!EDICAO_URL) return {ok:false, erro:"URL de edição não configurada"};
+  try{
+    const r = await fetch(EDICAO_URL, {method:"POST", redirect:"follow",
+      headers:{"Content-Type":"application/x-www-form-urlencoded"},
+      body:new URLSearchParams(Object.assign({senha:$("#edSenha").value}, params)).toString()});
+    return await r.json();
+  }catch(e){ return {ok:false, erro:"Sem resposta. Busque de novo antes de repetir."}; }
+}
+
+async function edBuscar(){
+  const wrap = $("#edTabela");
+  wrap.innerHTML = '<div class="state"><span class="spin"></span></div>';
+  const res = await edPost({action:"buscar", dia:$("#edDia").value, placa:$("#edPlaca").value});
+  if(!res.ok){ wrap.innerHTML = ""; toast(res.erro||"Falha na busca","err"); return; }
+  _edLinhas = res.data;
+  if(!_edLinhas.length){ wrap.innerHTML = '<div class="state"><p>Nenhum lançamento neste dia.</p></div>'; return; }
+  wrap.innerHTML = '<table class="data"><thead><tr><th></th>' + ED_CAMPOS.map(c=>"<th>"+c[1]+"</th>").join("") +
+    "</tr></thead><tbody>" + _edLinhas.map((l,i)=>'<tr><td><button class="chip" onclick="edAbrir('+i+')">Editar</button></td>' +
+    ED_CAMPOS.map(c=>"<td>"+esc(l[c[0]])+"</td>").join("") + "</tr>").join("") + "</tbody></table>";
+}
+
+function edAbrir(i){
+  const l = _edLinhas[i];
+  modal({
+    title: "Editar linha " + l.linha,
+    body: '<div style="max-height:55vh;overflow:auto">' + ED_CAMPOS.map(c=>'<div class="field"><label>'+c[1]+'</label><input id="ed_'+c[0]+'" value="'+esc(l[c[0]])+'"></div>').join("") +
+      '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="edSaldo" style="width:auto"> Ajustar também o saldo do tanque fixo (só se o lançamento saiu ou entrou nele)</label></div>',
+    onOk: async (close)=>{
+      const novo = {};
+      ED_CAMPOS.forEach(c=>{ const v = $("#ed_"+c[0]).value; if(v !== l[c[0]]) novo[c[0]] = v; });
+      if(!Object.keys(novo).length){ toast("Nada foi alterado","err"); return false; }
+      const res = await edPost({action:"editar", linha:l.linha, original:JSON.stringify(l),
+        novo:JSON.stringify(novo), ajustar_saldo:$("#edSaldo").checked ? "1" : "0"});
+      if(res.ok){ toast("Lançamento corrigido"); close(); edBuscar(); }
+      else { toast(res.erro||"Falha ao salvar","err"); return false; }
+    }
+  });
+}
+
 (function boot(){
   // aplica a logo (link público informado ou marca vetorial de fallback)
   $$(".logo-img").forEach(img=>{
