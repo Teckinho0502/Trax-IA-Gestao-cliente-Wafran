@@ -702,6 +702,11 @@ table.data tfoot td{background:var(--panel-2);font-weight:700;border-top:1px sol
             <input id="movPlacas" type="text" placeholder="ex.: ABC1D23, XYZ4E56" style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
           </div>
           <div class="field">
+            <label>Motorista <span style="color:var(--txt-faint)">— digite parte do nome</span></label>
+            <input id="movMotorista" type="text" placeholder="ex.: MARCELO" autocomplete="off" style="text-transform:uppercase">
+            <div class="chips" id="movMotSugestoes" style="max-height:140px;overflow:auto;margin-top:6px"></div>
+          </div>
+          <div class="field">
             <label>Agrupamento</label>
             <div class="chips">
               <button type="button" class="chip" id="movAgrupar" title="Soma os litros de cada placa e lista os motoristas que passaram por ela">Agrupar por placa</button>
@@ -1925,7 +1930,46 @@ function renderTabelaAgrupada(grupos){
     </tr></tfoot></table>`;
 }
 
-async function loadMovimento(){
+/* filtro por motorista: busca por parte do nome, sem diferenciar acentos */
+let _movResp = null;        // última resposta da API {chave, res}
+let _movSeq = 0;            // descarta renderizações antigas enquanto se digita
+let _movMotExato = "";      // preenchido quando o nome é escolhido na lista
+let _movMotTimer = null;
+function _semAcento(v){ return String(v||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase().replace(/\s+/g," ").trim(); }
+
+function sugerirMotoristas(){
+  const box = $("#movMotSugestoes");
+  const termo = _semAcento($("#movMotorista").value);
+  const nomes = new Map();
+  ((_movResp && _movResp.res.data) || []).forEach(r=>{
+    const k = _semAcento(r.motorista);
+    if(k && k.indexOf(termo)>=0) nomes.set(k, String(r.motorista).trim().toUpperCase());
+  });
+  if(!termo || _movMotExato){ box.innerHTML = ""; return; }
+  box.innerHTML = nomes.size
+    ? Array.from(nomes.values()).sort().map(n=>`<button type="button" class="chip" data-motorista="${esc(n)}">${esc(n)}</button>`).join("")
+    : '<span class="chip-empty">nenhum motorista encontrado no período</span>';
+}
+
+document.addEventListener("input", e=>{
+  if(e.target.id!=="movMotorista") return;
+  _movMotExato = "";
+  sugerirMotoristas();
+  clearTimeout(_movMotTimer);
+  _movMotTimer = setTimeout(()=>loadMovimento(true), 250);
+});
+document.addEventListener("click", e=>{
+  const b = e.target.closest && e.target.closest("[data-motorista]");
+  if(!b) return;
+  clearTimeout(_movMotTimer);
+  _movMotExato = _semAcento(b.dataset.motorista);
+  $("#movMotorista").value = b.dataset.motorista;
+  sugerirMotoristas();
+  loadMovimento(true);
+});
+
+async function loadMovimento(usarCache){
+  const seq = ++_movSeq;
   const wrap = $("#movTableWrap");
   wrap.innerHTML = '<div class="state"><span class="spin"></span></div>';
   const tipo = $("#movTipo").value;               // "", ENTRADA, SAIDA
@@ -1945,7 +1989,12 @@ async function loadMovimento(){
   if(soAgregado) params.agregado = "1";
 
   try{
-    const res = await API.get("movimento", params);
+    const chave = JSON.stringify(params);
+    const res = (usarCache===true && _movResp && _movResp.chave===chave)
+      ? _movResp.res : await API.get("movimento", params);
+    if(seq!==_movSeq) return;
+    _movResp = res.ok ? {chave, res} : null;
+    sugerirMotoristas();
     let rows = (res.ok && res.data) ? res.data : [];
 
     // filtro entrada/saída também no cliente (funciona mesmo se a API ignorar o parâmetro)
@@ -1965,6 +2014,14 @@ async function loadMovimento(){
           return placas.indexOf(pl)>=0;
         });
       }
+    }
+
+    const mot = _semAcento($("#movMotorista").value);
+    if(mot){
+      rows = rows.filter(r=>{
+        const nome = _semAcento(r.motorista);
+        return _movMotExato ? nome===_movMotExato : nome.indexOf(mot)>=0;
+      });
     }
 
     // agrupamento por placa (o que for exibido é o que será exportado)
@@ -1987,6 +2044,7 @@ async function loadMovimento(){
 
     // carrega as conferências antes de montar a tabela (Plano A)
     await carregarConferencias();
+    if(seq!==_movSeq) return;
 
     const verPorUsuario = ehProprietario() && _confVerPorUsuario;
     const linhas = rows.slice().reverse().map(r=>{
